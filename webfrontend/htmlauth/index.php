@@ -207,7 +207,7 @@ if ($mv_post && isset($_POST['vorlage_paket'])) {
  * Sonst muss es eine eingetragene Nummer sein (ohne eingetragenen Speicher nur 1, wie die Knoepfe sie anbieten). Bis
  * 1.1.38 wurde (int) genommen und begrenzt: "abc" und 0 ergaben still die Vorlage fuer Speicher 1, 12 die fuer 9, und
  * eine nicht eingetragene Nummer bekam eine Vorlage fuer einen Speicher, den es nicht gibt. Rueckgabe die Nummer oder
- * null; abgewiesen wird mit Meldung (CLAUDE.md 4), nie zurechtgebogen.
+ * null; abgewiesen wird mit Meldung (Hausregeln 4), nie zurechtgebogen.
  */
 function mv_vorlage_dev()
 {
@@ -1101,9 +1101,9 @@ $mv_k_gw = marstek_mqtt_gateway_info(); ?>
     $en = is_file($mv_edat) ? json_decode((string) @file_get_contents($mv_edat), true) : null;
     if (is_array($en) && !empty($en['chgt'])) { ?>
 <br><?= marstek_e(marstek_t('EINST.ENERGIE_HEUTE')) ?>: <b><?= marstek_e($en['chgd']) ?> kWh</b> <?= marstek_e(marstek_t('EINST.GELADEN')) ?>,
-<b><?= marstek_e($en['disd']) ?> kWh</b> <?= marstek_e(marstek_t('EINST.ABGEGEBEN')) ?>
+<b><?= marstek_e($en['disd']) ?> kWh</b> <?= marstek_e(marstek_t('EINST.ABGEGEBEN')) ?>&#32;
 &middot; <?= marstek_e(marstek_t('EINST.MONAT')) ?>: <?= marstek_e($en['chgm']) ?> / <?= marstek_e($en['dism']) ?> kWh
-&middot; <?= marstek_e(marstek_t('EINST.ZYKLEN')) ?>: <?= (int) $en['cyc'] ?>
+&middot; <?= marstek_e(marstek_t('EINST.ZYKLEN')) ?>: <?= (int) $en['cyc'] ?>&#32;
 &middot; <?= marstek_e(marstek_t('EINST.WIRKUNGSGRAD')) ?>: <?= marstek_e($en['eff']) ?> %
 <?php } } ?>
 <?php
