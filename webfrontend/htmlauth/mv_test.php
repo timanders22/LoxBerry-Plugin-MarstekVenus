@@ -503,6 +503,9 @@ function mv_test_seite($ft, $plugindir, array $cfg, array $devices, $suchergebni
                        . ($v_fehler ? ' - ' . implode(', ', $v_fehler) : ''));
     }
 
+    list($mv_bg, $mv_bs) = schaubild_pruefzeile(require __DIR__ . '/schaubild_linie.php');
+    mv_pruefzeile(marstek_t('SCHAUBILD.PRUEFUNG'), (bool) $mv_bg, $mv_bs);
+
     // --- Die eigene Oberflaeche
     list($leiste, $bereiche, $liste, $formulare, $mit_token) = mv_oberflaeche_zaehlen();
     mv_pruefzeile(marstek_t('TEST.Z_REITER'),

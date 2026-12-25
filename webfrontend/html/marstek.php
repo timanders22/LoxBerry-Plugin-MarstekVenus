@@ -87,7 +87,10 @@
  *   HTTP 400 ERR=VON. &dry=1 geht an der Wache vorbei.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 require_once __DIR__ . '/marstek_lib.php';
+schaubild_band_http(array('p' => 'sollwert', 'mode' => 'modus'), array('t', 'dev', 'dry'));
 header('Content-Type: text/plain; charset=utf-8');
 
 /* Dieser Baum ist der UNANGEMELDETE. Er legt nichts an - weder die
@@ -189,7 +192,7 @@ if (mv_par('selftest') === '1') {
     if ($mv_soll_st === '') {
         mv_abweisen(403, "SELFTEST;OK=0;ERR=KEIN_TOKEN_EINGERICHTET\n", 'token');
     }
-    if (!hash_equals($mv_soll_st, $mv_ist_st)) {
+    if (!schaubild_band_frei(hash_equals($mv_soll_st, $mv_ist_st))) {
         mv_abweisen(403, "SELFTEST;OK=0;ERR=TOKEN\n", 'token');
     }
     echo 'SELFTEST;OK=1;TOKEN=OK;DEV=' . $dev . "\n";
@@ -208,7 +211,7 @@ if (isset($_GET['p']) || isset($_GET['mode']) || isset($_GET['diag'])
     $mv_cfg_tok = marstek_config(false);
     $mv_soll = isset($mv_cfg_tok['aktionstoken']) ? (string) $mv_cfg_tok['aktionstoken'] : '';
     $mv_ist = (string) mv_par('token');
-    if ($mv_soll === '' || !hash_equals($mv_soll, $mv_ist)) {
+    if ($mv_soll === '' || !schaubild_band_frei(hash_equals($mv_soll, $mv_ist))) {
         mv_abweisen(403, "SET;OK=0;ERR=TOKEN\n", 'token');
     }
 }

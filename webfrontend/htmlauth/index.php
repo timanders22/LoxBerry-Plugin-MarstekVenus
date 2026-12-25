@@ -18,6 +18,10 @@
  *    eines, und EIN Wachposten prueft es, bevor irgendein Handler laeuft.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('dev_ip' => 1, 'dev_kwh' => 1, 'dev_mb' => 1, 'dev_modell' => 1, 'dev_name' => 1, 'dev_pc' => 1,
+    'dev_pd' => 1, 'dev_port' => 1, 'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 // Gruppe 22 (1.1.27, M2; Bauform Abfahrts-Assistent 1.6.31): Fehler ins Protokoll, nicht in die Seite - eine
 // Warnung vor header() nahm sonst Umleitungen und Downloads die Kopfzeilen (Pruefbericht Probe m2).
@@ -109,7 +113,7 @@ $mv_post = (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 
  * als Literal; eine gerechnete Liste macht die Pruefung blind, und ein
  * Strich sammelt sich beim Ueberfliegen wie ein Haken ein.
  */
-$mv_reiter_liste = array('tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
+$mv_reiter_liste = array('tab-settings', 'tab-schaubild', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
 $mv_active_tab = 'tab-settings';
 if (isset($_POST['activetab']) && is_string($_POST['activetab'])
     && in_array($_POST['activetab'], $mv_reiter_liste, true)) {
@@ -132,7 +136,7 @@ if (isset($_POST['activetab']) && is_string($_POST['activetab'])
  */
 function mv_weiter($reiter, array $daten = array())
 {
-    if (!preg_match('/^tab-(settings|mqtt|loxone|test|log)$/', (string) $reiter)) {
+    if (!preg_match('/^tab-(settings|schaubild|mqtt|loxone|test|log)\z/', (string) $reiter)) {
         $reiter = 'tab-settings';
     }
     if ($daten) {
@@ -153,6 +157,15 @@ if ($mv_post && !marstek_formtoken_ok()) {
     // an $mv_post, und so bleibt das auch fuer wachposten_pruefen.py lesbar.
     $mv_post = false;
     mv_weiter($mv_active_tab, array('fehler' => marstek_t('MELD.FREMDES_FORMULAR')));
+}
+
+/* ---------- Schaubild: Abruf und Regler ---------- */
+$mv_bild = require __DIR__ . '/schaubild_linie.php';
+$mv_bild_felder = '<input data-role="none" type="hidden" name="formtoken" value="' . marstek_e(marstek_formtoken()) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$mv_post) { schaubild_abruf($mv_bild, $mv_bild_felder); }
+if ($mv_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($mv_bild_ok, $mv_bild_satz) = schaubild_absenden($mv_bild, $_POST);
+    mv_weiter('tab-schaubild', $mv_bild_ok ? array('meldung' => $mv_bild_satz) : array('fehler' => $mv_bild_satz));
 }
 
 /* ---------- Das Ergebnis der vorigen Anfrage (NUR beim GET) ---------- */
@@ -460,7 +473,7 @@ if ($mv_post && isset($_POST['mitschnitt'])) {
  * POST mit Merkmal, derselbe Weg wie der Endpunkt, danach die Umleitung.
  */
 if ($mv_post && isset($_POST['schalten']) && is_string($_POST['schalten'])) {
-    $mv_n = (isset($_POST['schalt_dev']) && is_string($_POST['schalt_dev']) && preg_match('/^[1-9]$/', $_POST['schalt_dev']))
+    $mv_n = (isset($_POST['schalt_dev']) && is_string($_POST['schalt_dev']) && preg_match('/^[1-9]\z/', $_POST['schalt_dev']))
         ? (int) $_POST['schalt_dev'] : 0;
     $mv_dv = marstek_dev($mv_n);
     $mv_befehle = array('leerlauf' => array(0, 60), 'entladen' => array(-800, 120), 'laden' => array(800, 120));
@@ -488,7 +501,7 @@ if ($mv_post && isset($_POST['schalten']) && is_string($_POST['schalten'])) {
  * HTTP 400. Bis 1.1.17 kam eine leere Datei "marstek_verlauf_7_.csv". */
 if ($mv_post && isset($_POST['verlauf_csv'])) {
     while (ob_get_level() > 0) { ob_end_clean(); }   // Gruppe 22 (1.1.27, M2): nichts vor dem Download
-    $n = (isset($_POST['verlauf_dev']) && is_string($_POST['verlauf_dev']) && preg_match('/^[1-9]$/', $_POST['verlauf_dev']))
+    $n = (isset($_POST['verlauf_dev']) && is_string($_POST['verlauf_dev']) && preg_match('/^[1-9]\z/', $_POST['verlauf_dev']))
         ? (int) $_POST['verlauf_dev'] : 0;
     $tag = (isset($_POST['verlauf_tag']) && is_string($_POST['verlauf_tag'])) ? $_POST['verlauf_tag'] : '';
     $mv_devs_csv = marstek_devices();
@@ -993,7 +1006,14 @@ $mv_verlauf_tag = isset($_GET['vtag']) && is_string($_GET['vtag']) ? preg_replac
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
    Hover-Farben sind kein Feinschliff, sondern Pflicht. */
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -1139,6 +1159,8 @@ $mv_k_gw = marstek_mqtt_gateway_info(); ?>
 <div class="sm-tabs">
 	<a class="sm-tab<?= $mv_active_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"
 	   href="index.php?tab=settings"><?= marstek_e(marstek_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $mv_active_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"
+	   href="index.php?tab=schaubild"><?= marstek_e(marstek_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= $mv_active_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt"
 	   href="index.php?tab=mqtt">MQTT</a>
 	<a class="sm-tab<?= $mv_active_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone"
@@ -1415,6 +1437,12 @@ if ($mv_sich_gruende) { ?>
   </div>
 </form>
 
+</div>
+
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-seite<?= $mv_active_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= marstek_e(marstek_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($mv_bild, $mv_bild_felder) ?>
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
@@ -1949,6 +1977,7 @@ function mvNameKopieren(k) {
     return false;
 }
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($mv_use_frame) {
     LBWeb::lbfooter();

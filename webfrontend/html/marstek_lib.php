@@ -2,6 +2,7 @@
 require_once __DIR__ . '/sprachausgabe.php';     // Stamm, fuer die Vorgaben der Sprachansagen schon beim ersten Lesen der Konfiguration
 require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit 1.1.41)
 require_once __DIR__ . '/sicherung.php';         // 1.1.35: gemeinsames Sicherungsmodul (Abschrift von Werkzeuge/gemeinsam/sicherung.php)
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.1.41, Regeln/07)
 /**
  * Marstek Venus E - gemeinsame Bibliothek
@@ -324,6 +325,7 @@ function marstek_paths() {
 function marstek_vorgaben() {
     return marstek_ansage_vorgaben() + array(
         'devices'        => array(),
+        'schaubild'      => schaubild_vorgaben(),
         'cache_sec'      => 40,
         'vat'            => 1.19,
         'aufschlag_ct'   => 0,      // ct/kWh netto auf den Boersenpreis (Netzentgelte, Abgaben, Anbieter)
@@ -969,6 +971,7 @@ function marstek_wert_pruefen($schluessel, $wert)
 {
     $mv_aw = marstek_ansage_wert($schluessel, $wert);     // 1.1.30
     if ($mv_aw !== null) { return $mv_aw ? '' : marstek_t('PRUEF.GESTALT'); }
+    if ($schluessel === 'schaubild') { return implode(' ', array_map(function ($x) { return schaubild_t($x, array('t' => 'marstek_t')); }, schaubild_block_pruefen($wert))); }
     if (!marstek_wert_taugt($wert)) {
         return marstek_t('PRUEF.GESTALT');
     }
@@ -1095,6 +1098,7 @@ function marstek_sicherung_beschreibung()
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben())) + array('fehlt' => 'behalten'),
         'ansage_haken' => sicherung_block(array('ausfall', 'sollwert')) + array('fehlt' => 'behalten'),
         'meldung'      => meld_sicherung_knoten(marstek_ansage_anlaesse(), marstek_meld_k()),     // 1.1.41
+        'schaubild'    => schaubild_sicherung_knoten(array('t' => 'marstek_t')),
     );
     foreach (marstek_sicherung_spaet() as $k) {
         if (!isset($schluessel[$k])) { $schluessel[$k] = array('fehlt' => 'behalten'); }
@@ -1143,7 +1147,7 @@ function marstek_sicherung_spaet()
 {
     return array('bremse_abstand_ein', 'wache_ein', 'wache_fenster_min', 'wache_lb_melden', 'wache_sperren_ein',
                  'wache_erlaubt', 'befehle_mqtt_ein', 'endpunkt_ein', 'haus_preis_ein', 'haus_urlaub_ein',
-                 'urlaub_soc_min', 'urlaub_soc_max', 'haus_speicher_ein', 'pv_haus_ein', 'pv_schwelle_kwh', 'fahrzeug_sperre_ein', 'fahrzeug_namen', 'haus_abwesend_ein', 'abwesend_stunden', 'tts', 'ansage_regeln', 'ansage_haken');
+                 'urlaub_soc_min', 'urlaub_soc_max', 'haus_speicher_ein', 'pv_haus_ein', 'pv_schwelle_kwh', 'fahrzeug_sperre_ein', 'fahrzeug_namen', 'haus_abwesend_ein', 'abwesend_stunden', 'tts', 'ansage_regeln', 'ansage_haken', 'schaubild');
 }
 
 /**
