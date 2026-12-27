@@ -42,6 +42,7 @@ $GLOBALS['marstek_last_verworfen'] = 0; // Antworten des letzten RPC, deren id n
  * (Regeln/07 Nr. 15), byteweise gleich mit der Stammfassung Werkzeuge/gemeinsam/haus_anbieter.php (wie Zendure
  * SolarFlow 0.9.38) - nur reine Funktionen hanb_*(), kein Netz, keine Datei; antwortet bei direktem Aufruf mit 403. */
 require_once __DIR__ . '/haus_anbieter.php';
+require_once __DIR__ . '/gesund.php';
 
 if (!defined('MARSTEK_TAKT_SCHRANKE')) {
     define('MARSTEK_TAKT_SCHRANKE', 180);
@@ -2654,10 +2655,30 @@ function marstek_melden($schwere, $text, $schalter = 'melden_ein') {
     return true;
 }
 
-/* ---------------- Der Befund: EINE Funktion fuer drei Verbraucher ----------------
- *
- * Oberflaeche, Healthcheck und Benachrichtigung benutzen dieselbe Auskunft.
- * Drei Stellen, die dasselbe anders sagen, sind zwei zu viel.
+/**
+ * Die Speicher nach dem Alter ihrer letzten echten Messung (der letzte Versuch allein zaehlt nicht), fuer
+ * marstek_befund() und marstek_gesund_lage(): Liste aus array(name, alter, art), alter -1 = noch keine Messung.
+ * art: gut, wackelig (letzter Versuch vergeblich), stumm, verworfen (antwortet, aber die id passt nicht).
+ */
+function marstek_geraete_lage(array $devs, $frist = MARSTEK_MESS_SCHRANKE) {
+    $aus = array();
+    foreach ($devs as $n => $d) {
+        $c = marstek_paths()['tmp'] . '/status_dev' . $n . '.json';
+        $st = is_file($c) ? json_decode((string) @file_get_contents($c), true) : null;
+        $mess = (is_array($st) && isset($st['mess'])) ? (int) $st['mess'] : 0;
+        $vts = (is_array($st) && isset($st['verworfen_ts'])) ? (int) $st['verworfen_ts'] : 0;
+        $alter = $mess > 0 ? time() - $mess : -1;
+        if ($alter < 0 || $alter > $frist) {
+            $art = ($vts > $mess && time() - $vts <= $frist) ? 'verworfen' : 'stumm';
+        } else {
+            $art = empty($st['ok']) ? 'wackelig' : 'gut';
+        }
+        $aus[] = array('name' => $d['name'], 'alter' => $alter, 'art' => $art);
+    }
+    return $aus;
+}
+
+/* ---------------- Der Gesamtbefund im Reiter Test ----------------
  *
  * Rueckgabe: array(schwere, text). Schwere nach der LoxBerry-Skala:
  * 3 Fehler, 4 Warnung, 5 in Ordnung, 6 Hinweis.
@@ -2693,26 +2714,17 @@ function marstek_befund() {
         return array('schwere' => 3, 'text' => sprintf(marstek_t('BEFUND.TAKT_STEHT'),
             (int) round((time() - $h['ts']) / 60)));
     }
-    /* BERICHTIGT 06.09.2026 - der Fehlalarm. Massgeblich ist, wie alt die
-     * letzte ECHTE Messung ist, nicht ob der letzte Versuch geglueckt ist. */
     $stumm = array();
     $wackelig = array();
-    $verworfen = array();   // 30.10.2026: antwortet, aber die id passte nicht
-    foreach ($devs as $n => $d) {
-        $c = marstek_tmpdir() . '/status_dev' . $n . '.json';
-        $st = is_file($c) ? json_decode((string) @file_get_contents($c), true) : null;
-        $mess = (is_array($st) && isset($st['mess'])) ? (int) $st['mess'] : 0;
-        $alter = $mess > 0 ? time() - $mess : -1;
-        // Seit der letzten echten Messung kamen Antworten, deren id nicht passte (und das ist hoechstens
-        // MARSTEK_MESS_SCHRANKE her): dann ist es kein Schweigen - "Lokale API? Standby?" waere eine falsche Spur.
-        $mv_vts = (is_array($st) && isset($st['verworfen_ts'])) ? (int) $st['verworfen_ts'] : 0;
-        $mv_verw = ($mv_vts > $mess && time() - $mv_vts <= MARSTEK_MESS_SCHRANKE);
-        if (($alter < 0 || $alter > MARSTEK_MESS_SCHRANKE) && $mv_verw) {
-            $verworfen[] = $d['name'] . ($alter < 0 ? '' : ' (' . sprintf(marstek_t('BEFUND.SEIT_S'), $alter) . ')');
-        } elseif ($alter < 0 || $alter > MARSTEK_MESS_SCHRANKE) {
-            $stumm[] = $d['name'] . ($alter < 0 ? '' : ' (' . sprintf(marstek_t('BEFUND.SEIT_S'), $alter) . ')');
-        } elseif (!is_array($st) || empty($st['ok'])) {
-            $wackelig[] = $d['name'] . ' (' . sprintf(marstek_t('BEFUND.LETZTE_VOR_S'), $alter) . ')';
+    $verworfen = array();
+    foreach (marstek_geraete_lage($devs) as $g) {
+        $seit = $g['alter'] < 0 ? '' : ' (' . sprintf(marstek_t('BEFUND.SEIT_S'), $g['alter']) . ')';
+        if ($g['art'] === 'verworfen') {
+            $verworfen[] = $g['name'] . $seit;
+        } elseif ($g['art'] === 'stumm') {
+            $stumm[] = $g['name'] . $seit;
+        } elseif ($g['art'] === 'wackelig') {
+            $wackelig[] = $g['name'] . ' (' . sprintf(marstek_t('BEFUND.LETZTE_VOR_S'), $g['alter']) . ')';
         }
     }
     if ($stumm || $verworfen) {
@@ -2731,6 +2743,50 @@ function marstek_befund() {
             implode(', ', $wackelig)));
     }
     return array('schwere' => 5, 'text' => sprintf(marstek_t('BEFUND.OK'), count($devs)));
+}
+
+/** Fakten fuer den Healthcheck; Rueckgabe siehe Kopf von gesund.php. Laeuft mit marstek_nur_lesen (bin/gesund_linie.php). */
+function marstek_gesund_lage() {
+    $p = marstek_paths();
+    $cfg = marstek_config();
+    $devs = marstek_devices();
+    $alter = -1;
+    // Einstellungen ohne Aktionstoken ersetzt der naechste Lauf durch die Zweitschrift: nur eine Warnung.
+    $zweit = marstek_config_zustand() === 'zweitschrift';
+    $b = array($zweit ? array(4, gesund_t('KONFIG')) : null);
+    if (!$devs && !$zweit) {
+        $b[] = gesund_b_einrichten(marstek_t('GESUND.KEIN_SPEICHER'));
+    }
+    if ($devs) {
+        $lauf = is_dir($p['datadir']) ? (int) marstek_herzstand()['ts'] : 0;   // marstek_datadir() legte den Ordner an
+        $takt = gesund_b_alter('LAUF', $lauf > 0 ? max(0, time() - $lauf) : -1, MARSTEK_TAKT_SCHRANKE);
+        $b[] = $takt;
+        $frist = max(MARSTEK_MESS_SCHRANKE, 3 * max(60, (int) $cfg['cache_sec']));
+        $an = gesund_laufzeit();
+        $jung = ($an >= 0 && $an <= $frist) || gesund_dateialter($p['config']) <= $frist;
+        $weg = array('stumm' => array(), 'verworfen' => array());
+        foreach ($takt === null ? marstek_geraete_lage($devs, $frist) : array() as $g) {
+            if ($g['alter'] < 0 && $jung) {
+                $b[] = gesund_b_alter('MESSUNG', -1, $frist);
+            } elseif (isset($weg[$g['art']])) {
+                $weg[$g['art']][] = $g['name'] . ($g['alter'] < 0 ? '' : ' (' . sprintf(marstek_t('GESUND.SEIT'), gesund_dauer($g['alter'])) . ')');
+            } else {
+                $alter = max($alter, $g['alter']);
+            }
+        }
+        $alle = count($weg['stumm']) + count($weg['verworfen']) === count($devs);
+        $stufe = $an >= 0 && $an < GESUND_HOCHFAHREN ? 6 : ($alle ? 3 : 4);
+        if ($weg['stumm']) {
+            $b[] = array($stufe, sprintf(marstek_t(count($weg['stumm']) === count($devs)
+                ? 'BEFUND.KEINER_ANTWORTET' : 'BEFUND.NICHT_ERREICHBAR'), implode(', ', $weg['stumm'])));
+        }
+        if ($weg['verworfen']) {
+            $b[] = array($stufe, sprintf(marstek_t('BEFUND.VERWORFEN'), implode(', ', $weg['verworfen'])));
+        }
+    }
+    $mqtt = !empty($cfg['mqtt_enabled']);
+    return array('bereit' => (bool) $devs, 'befunde' => $b, 'gut' => gesund_gut('MESSUNG', $alter),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt ? marstek_v2_haken_soll() : null);
 }
 
 /* ---------------- SOC-Tagesverlauf (History) ---------------- */
@@ -5812,9 +5868,8 @@ function marstek_mqtt_gateway_info() {
     if (!is_file($gj)) { return null; }
     $d = json_decode((string) @file_get_contents($gj), true);
     if (!is_array($d) || !isset($d['Mqtt']) || !is_array($d['Mqtt'])) { return null; }
-    $auto = isset($d['Mqtt']['Gatewayautostart']) ? $d['Mqtt']['Gatewayautostart'] : '';
     return array(
-        'autostart' => in_array((string) $auto, array('1', 'true'), true),
+        'autostart' => gesund_autostart(isset($d['Mqtt']['Gatewayautostart']) ? $d['Mqtt']['Gatewayautostart'] : null),
         'fassung'   => isset($d['Mqtt']['Gatewayversion']) ? (int) $d['Mqtt']['Gatewayversion'] : 0,
     );
 }
@@ -6122,74 +6177,16 @@ function marstek_mqtt_hakenliste()
 
 /* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N4, 1.1.28) ---------------- */
 
-/**
- * Die Abos des MQTT-Gateways V2 aus config/system/subscriptions.json (Subscriptions[].Id je Thema, Noncached):
- * array(Thema => Noncached ja/nein), null = nicht lesbar. Form wie MGiSmart 1.1.28 mg_v2_abos() und Govee 0.9.30
- * gv_mqtt_v2_haken_lage(); die Datei liest marstek_v2_haken_lage().
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function marstek_v2_abos($daten)
 {
-    if (!is_array($daten)) {
-        return null;
-    }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) {
-            continue;
-        }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') {
-            continue;
-        }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/**
- * Soll gegen Ist, rein (liest nichts): array(1|0, fehlt[], noncached_fehlt[], noncached_zu_viel[], angehakt, soll).
- * Soll je Zeile array('thema' => volles Thema, 'name' => Gateway-Name, 'noncached' => bool). Noncached wird in
- * beide Richtungen verglichen: fehlt es, reicht das Gateway einen gleichen Wert nicht weiter; steht es zu viel, geht
- * jeder Wert erneut an den Miniserver.
- */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function marstek_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc_fehlt = array();
-    $nc_zuviel = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ($e['noncached'] && !$abo[$e['thema']]) {
-            $nc_fehlt[] = $e['name'];
-        } elseif (!$e['noncached'] && $abo[$e['thema']]) {
-            $nc_zuviel[] = $e['name'];
-        }
-    }
-    return array(($fehlt || $nc_fehlt || $nc_zuviel) ? 0 : 1, $fehlt, $nc_fehlt, $nc_zuviel, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**
@@ -7751,7 +7748,8 @@ function marstek_selbsttest()
     $mv_g22j = mktime(14, 30, 0, 10, 25, 2026);
     $pruefe('M10: Marke -10 s pausiert', marstek_marke_pausiert_bei($mv_g22j - 10, $mv_g22j), true);
     $pruefe('M10: Marke -4000 s nicht', marstek_marke_pausiert_bei($mv_g22j - 4000, $mv_g22j), false);
-    $pruefe('M10: Marke +300 s nicht', marstek_marke_pausiert_bei($mv_g22j + 300, $mv_g22j), false);
+    $pruefe('M10: Marke +300 s pausiert', marstek_marke_pausiert_bei($mv_g22j + 300, $mv_g22j), true);
+    $pruefe('M10: Marke +301 s nicht', marstek_marke_pausiert_bei($mv_g22j + 301, $mv_g22j), false);
     $pruefe('M10: Marke +86400 s nicht', marstek_marke_pausiert_bei($mv_g22j + 86400, $mv_g22j), false);
     // V1: Vorschau - unbrauchbare Formen (probe_v1 F1-F5) und Stundenmittel
     $mv_g22h = $mv_g22j - ($mv_g22j % 3600);
@@ -8035,12 +8033,12 @@ function marstek_uebergang(array $cfg, &$fehlten = null)
 }
 
 /** M10 (Entscheidung 1): pausiert eine Upgrade-Marke mit Zeitstempel $t den Takt? Nur, wenn sie hoechstens eine
- *  Stunde alt ist UND nicht aus der Zukunft stammt (Hausregel "Zukunft gilt nicht", Stamm BB3). Bis 1.1.26 hielt eine
+ *  Stunde alt ist UND hoechstens 300 s voraus liegt (Hausregel "Zukunft gilt nicht", Stamm BB3). Bis 1.1.26 hielt eine
  *  Marke von morgen den ganzen Takt 25 Stunden an (Pruefbericht Probe m10: +86 400 s -> pausiert). */
 function marstek_marke_pausiert_bei($t, $jetzt)
 {
     $a = (int) $jetzt - (int) $t;
-    return $a >= 0 && $a < 3600;
+    return $a >= -300 && $a < 3600;
 }
 
 /** Der Port des LoxBerry-Webservers aus general.json (Webserver.Port, Vorgabe 80) - M4, Bauform APC-UPS 1.2.23. */
@@ -9209,7 +9207,7 @@ function marstek_haus_waehlen(array $cfg)
     list($z, $hinweis) = hanb_waehlen(MARSTEK_HAUS_NAME, marstek_haus_speicher_quelle(), time());
     $r = marstek_haus_sitzung(array('haus/speicher/anbieter' => array(MARSTEK_HAUS_NAME, true)), array(), array(), 0);
     if ($r['lage'] !== 'ok' || $r['gesendet'] < 1) {
-        return array(sprintf(marstek_t('HAUS.W_BROKER'), $r['lage']), 'warn');
+        return array(sprintf(marstek_t('HAUS.W_BROKER'), marstek_t('HAUS.G_' . ($r['lage'] === 'ok' ? 'KEIN_BROKER' : strtoupper((string) $r['lage'])))), 'warn');
     }
     marstek_haus_regel_setzen($z);
     @unlink(marstek_tmpdir() . '/haus_letzte.json');

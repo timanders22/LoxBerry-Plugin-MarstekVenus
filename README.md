@@ -13,6 +13,13 @@ den Auto-Modus des Geräts zurück.
 
 Kompatibel mit LoxBerry 3.x und **LoxBerry 4** (reines PHP, läuft mit PHP 7.4 und 8.x).
 
+## Neu in 1.1.45
+
+- **Healthcheck in allen Plugins gleich:** Der Healthcheck läuft jetzt über ein gemeinsames Modul. Die Meldungen gibt es in Deutsch und Englisch, ein Fehler nennt den Namen des Plugins, und bricht die Selbstprüfung ab, steht das da statt eines Fragezeichens. Fehlende Haken im MQTT-Gateway V2 stehen jetzt als Hinweis dabei. Antwortet einer von mehreren Speichern nicht, ist das jetzt eine Warnung; ein Fehler ist es erst, wenn kein Speicher mehr antwortet oder der Minutentakt steht.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
+
 ## Neu in 1.1.44
 
 - **Neuer Reiter „Schaubild“:** Er zeigt den Energiefluss zwischen Hausnetz und Speichern, den Ladestand mit den Schutzgrenzen, den Verlauf von Ladestand und Leistung über 24 Stunden und den Strompreis der nächsten 24 Stunden. Sollwert und Betriebsart lassen sich dort je Speicher vorgeben, die Schutzgrenzen im Verlauf ziehen; das Schalten ist ab Werk aus. Ein Probelauf nennt vorher, was gesendet würde und was es aufhielte, und die Seite führt die letzten 20 Befehle auf.

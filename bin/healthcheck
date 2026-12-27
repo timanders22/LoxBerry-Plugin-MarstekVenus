@@ -1,81 +1,39 @@
 #!/usr/bin/env php
 <?php
-/**
- * Marstek Venus E - Anschluss an den LoxBerry-Healthcheck
- *
- * Seit LoxBerry 2.2 ruft sbin/healthcheck.pl eine ausfuehrbare Datei
- * bin/healthcheck des Plugins auf - einmal mit 'title', einmal mit 'check'.
- * Der Installer legt bin/ rekursiv mit 755 an, diese Datei ist damit von
- * selbst ausfuehrbar.
- *
- * Antwort: JSON mit desc, status, result. Der Status folgt der Skala von
- * LoxBerry:  3 = Fehler (rot), 4 = Warnung (gelb), 5 = in Ordnung (gruen),
- * 6 = Hinweis (blau). Leer oder 0 = unbekannt (grau).
- *
- * WARUM DAS HIER STEHT
- * Ein Speicher, der nicht mehr antwortet, und ein Minutentakt, der nicht mehr
- * laeuft, standen bis 1.0.16 nirgends - nicht im Protokoll (die
- * Signaturbildung blendete alle Zahlen aus und konnte den Wechsel gar nicht
- * sehen), nicht auf der Startseite, nirgends. Wer die Plugin-Seite nicht
- * oeffnet, hat es nicht erfahren.
- *
- * NEBENEFFEKT OHNE ZUSATZARBEIT: healthcheck.pl veroeffentlicht das Ergebnis
- * zusaetzlich retained nach MQTT unter <rechnername>/healthcheck/<titel>.
- * BERICHTIGT 25.10.2026 (Gruppe 22, M15): healthcheck.pl sendet sein Ergebnis
- * selbst retained; das Plugin sendet seine Zustaende ueber "retain" am
- * UDP-Eingang des Gateways (marstek_mqtt_senden()). Bis 1.1.26 stand hier,
- * das UDP-Tor kenne kein Retain - das widersprach der eigenen Bibliothek.
- *
- * Der Healthcheck laeuft cron.daily und cron.reboot sowie auf Knopfdruck. Er
- * ist keine Sekundenueberwachung - dafuer ist der Minutentakt da.
- */
-
+/* Einstieg fuer den LoxBerry-Healthcheck, in allen Linien byte-gleich (Stamm: Werkzeuge/gemeinsam/healthcheck).
+ * Linieneigen ist nur gesund_linie.php daneben; alles Weitere steht in gesund.php. */
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 ini_set('display_errors', '0');
+ini_set('log_errors', '0');
+ob_start();
 
-$mv_was = isset($argv[1]) ? strtolower((string) $argv[1]) : 'check';
-
-if ($mv_was === 'title') {
-    echo "Marstek Venus E\n";
+$gesund_plugin = basename(__DIR__);
+$gesund_wurzel = basename(dirname(__DIR__)) === 'plugins' ? dirname(dirname(dirname(__DIR__))) : '';
+$gesund_modul = '';
+foreach ($gesund_wurzel !== ''
+        ? array($gesund_wurzel . '/webfrontend/html/plugins/' . $gesund_plugin,
+                $gesund_wurzel . '/webfrontend/htmlauth/plugins/' . $gesund_plugin, __DIR__)
+        : array(dirname(__DIR__) . '/webfrontend/html', dirname(__DIR__) . '/webfrontend/htmlauth', __DIR__) as $gesund_ort) {
+    if (is_file($gesund_ort . '/gesund.php')) {
+        $gesund_modul = $gesund_ort . '/gesund.php';
+        break;
+    }
+}
+if ($gesund_modul === '') {
+    $gesund_marke = $gesund_wurzel . '/data/plugins/' . $gesund_plugin . '.upgrade_laeuft';
+    $gesund_seit = $gesund_wurzel !== '' && is_file($gesund_marke) ? trim((string) file_get_contents($gesund_marke)) : '';
+    $gesund_seit = preg_match('/^[0-9]{1,12}\z/', $gesund_seit) ? time() - (int) $gesund_seit : -1;
+    $gesund_update = $gesund_seit >= 0 && $gesund_seit < 3600;
+    ob_end_clean();
+    echo json_encode(array('desc' => $gesund_plugin, 'status' => $gesund_update ? 6 : 3, 'result' => $gesund_update
+        ? 'Das Plugin wird gerade aktualisiert. / The plugin is being updated.'
+        : $gesund_plugin . ': Das Plugin ist unvollständig installiert (gesund.php fehlt). / The plugin is not completely installed.'), JSON_UNESCAPED_UNICODE) . "\n";
     exit(0);
 }
+require_once $gesund_modul;
 
-// Installiert liegen bin/ und webfrontend/html/ in getrennten Baeumen
-// (<home>/bin/plugins/<ordner>/ und <home>/webfrontend/html/plugins/<ordner>/),
-// im ausgepackten Archiv nebeneinander. Welcher Fall vorliegt, sagt der
-// Ablageort selbst.
-//
-// BERICHTIGT 25.09.2026: bis 1.1.15 stand hier eine Kandidatenliste, deren
-// erste zwei Eintraege im ausgepackten Archiv Pfade ab der Laufwerkswurzel
-// ergaben - und sie kamen VOR der eigenen Bibliothek. Eine marstek_lib.php
-// unter /webfrontend/html/plugins/bin/ wurde geladen (in WSL gemessen,
-// Pruefung-MarstekVenus-1.1.16, Fall C3).
-$mv_lib = '';
-if (basename(dirname(__DIR__)) === 'plugins' && basename(dirname(dirname(__DIR__))) === 'bin') {
-    $k = dirname(dirname(dirname(__DIR__))) . '/webfrontend/html/plugins/' . basename(__DIR__) . '/marstek_lib.php';
-} else {
-    $k = dirname(__DIR__) . '/webfrontend/html/marstek_lib.php';
+$gesund = gesund_beginn(__DIR__, isset($argv[1]) ? (string) $argv[1] : 'check');
+foreach ($gesund['laden'] as $gesund_datei) {
+    require_once $gesund_datei;
 }
-if (is_file($k)) { $mv_lib = $k; }
-
-if ($mv_lib === '') {
-    // Fail closed, und mit Begruendung. Ein grauer Punkt ohne Text laesst den
-    // Anwender suchen, was er falsch gemacht hat.
-    echo json_encode(array(
-        'desc'   => 'Marstek Venus E',
-        'status' => 3,
-        'result' => 'Die Bibliothek marstek_lib.php wurde nicht gefunden - das Plugin ist unvollstaendig installiert.',
-    )) . "\n";
-    exit(0);
-}
-require_once $mv_lib;
-
-$b = marstek_befund();
-
-echo json_encode(array(
-    'desc'    => 'Marstek Venus E',
-    'status'  => (int) $b['schwere'],
-    'result'  => (string) $b['text'],
-    'logfile' => marstek_paths()['log'],
-), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
-exit(0);
+gesund_ende($gesund);

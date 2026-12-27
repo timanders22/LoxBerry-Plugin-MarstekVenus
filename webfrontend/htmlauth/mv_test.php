@@ -352,7 +352,7 @@ function mv_test_seite($ft, $plugindir, array $cfg, array $devices, $suchergebni
     ?>
 <table class="sm-tbl">
 <?php
-    // --- Gesamtbefund (dieselbe Funktion, die Healthcheck und Meldung benutzen)
+    // --- Gesamtbefund
     mv_pruefzeile(marstek_t('TEST.Z_BEFUND'),
         (int) $befund['schwere'] >= 5 ? true : ((int) $befund['schwere'] === 4 ? null : false),
         $befund['text']);
