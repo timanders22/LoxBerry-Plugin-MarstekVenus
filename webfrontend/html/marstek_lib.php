@@ -71,6 +71,11 @@ if (!defined('MARSTEK_MESS_SCHRANKE')) {
     define('MARSTEK_MESS_SCHRANKE', 300);
 }
 
+/** Ab wann ein Speicher als stumm gilt - fuer Healthcheck, Reiter Test und Ausfallmeldung. */
+function marstek_mess_frist(array $cfg) {
+    return max(MARSTEK_MESS_SCHRANKE, 3 * max(60, (int) $cfg['cache_sec']));
+}
+
 /**
  * Ab wie vielen Vollzyklen der Wirkungsgrad ueberhaupt einer ist.
  *
@@ -608,6 +613,26 @@ function marstek_config($erzeugen = true) {
     return $cfg;
 }
 
+/** Rueckt ein Geraet auf eine andere Nummer oder bekommt eine Nummer ein anderes Geraet, zieht das unter der Nummer Gemerkte mit.
+ *  $vor, $nach: Nummer => Anschrift, $dateien: Pfade mit %d. */
+function marstek_merker_umziehen(array $vor, array $nach, array $dateien)
+{
+    $inhalt = array();
+    $weg = array_diff_assoc($vor, $nach);
+    $dazu = array_diff_assoc($nach, $vor);
+    foreach ($weg + $dazu as $n => $a) {
+        foreach ($dateien as $f) {
+            if (isset($weg[$n])) { $inhalt[$a][$f] = meld_merker_lesen(sprintf($f, $n)); }
+            meld_merker_schreiben(sprintf($f, $n), '');
+        }
+    }
+    foreach ($dazu as $n => $a) {
+        foreach (isset($inhalt[$a]) ? $inhalt[$a] : array() as $f => $text) {
+            if ($text !== '') { meld_merker_schreiben(sprintf($f, $n), $text, 0600); }
+        }
+    }
+}
+
 /** Konfiguration schreiben - mit Zweitschrift daneben. Rueckgabe true/false. */
 function marstek_cfg_schreiben(array $cfg) {
     $p = marstek_paths();
@@ -649,9 +674,16 @@ function marstek_cfg_schreiben(array $cfg) {
             . $p['config'] . '.kaputt - dort steht moeglicherweise das alte Aktionstoken.',
             'beiseite:' . strlen($alt));
     }
+    $bisher = marstek_config(false);
+    $eben_ein = !empty($cfg['wache_lb_melden']) && empty($bisher['wache_lb_melden']);
     if (!marstek_write_atomic($p['config'], $json, 0600)) {
         return false;
     }
+    $liste = function ($c) { return array_map(function ($g) { return trim((string) $g['ip']); }, marstek_geraete_nummern(isset($c['devices']) ? $c['devices'] : array())); };
+    marstek_merker_umziehen($liste($bisher), $liste($cfg), array(marstek_datadir() . '/ausfall_gemeldet_dev%d', marstek_tmpdir() . '/ausfall_dev%d.json',
+        marstek_datadir() . '/wache_runde_dev%d', marstek_tmpdir() . '/schreiber_dev%d.json'));
+    meld_umziehen($liste($bisher), $liste($cfg), marstek_ansage_k());
+    if ($eben_ein) { foreach (marstek_devices() as $nr => $g) { meld_merker_schreiben(marstek_wache_runde_datei($nr), '|', 0600); } }     // '|': eingeschaltet, noch niemand genannt
     // Sicherung ausserhalb des Plugin-Ordners - aber nur, wenn der neue Stand
     // traegt, was dort schon steht. Gespeichert wird immer; nur der einzige
     // Rueckweg wird nicht zerstoert.
@@ -2259,7 +2291,7 @@ function marstek_ansage_anlaesse()
 function marstek_ansage_anlass_an($a, $cfg = null)
 {
     if ($cfg === null) { $cfg = marstek_ansage_cfg(); }
-    return marstek_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(marstek_meld_block($cfg), (string) $a);
+    return (marstek_ansage_anlass_sprache($a, $cfg) && ansage_hoerbar(marstek_tts($cfg), marstek_ansage_regeln($cfg), marstek_ansage_k())) || meld_anlass_an(marstek_meld_block($cfg), (string) $a);
 }
 
 /** Ist der Haken dieses Anlasses fuer die ANSAGE gesetzt? (bis 1.1.41 hiess das marstek_ansage_anlass_an()) */
@@ -2391,19 +2423,12 @@ function marstek_ansage_warte($fn)
 {
     $d = marstek_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -2499,11 +2524,11 @@ function marstek_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function marstek_ansage_senden($jetzt = null)
+function marstek_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = marstek_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = marstek_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -2512,6 +2537,7 @@ function marstek_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= MARSTEK_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = marstek_ansage_cfg();
         marstek_ansage_token_pflegen($conf);
@@ -2525,15 +2551,24 @@ function marstek_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { marstek_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             marstek_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && marstek_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { marstek_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
+/** Liegt, solange ein Ausfall gemeldet ist: im Datenordner, damit ein Neustart ihn nicht noch einmal meldet. Inhalt 0: die Benachrichtigung war aus. */
+function marstek_ausfall_merker($dev) {
+    return marstek_datadir() . '/ausfall_gemeldet_dev' . (int) $dev;
+}
+
+/** Gemeldet wird nach 'melden_ab' Fehlschlaegen UND der Frist des Healthchecks, nicht waehrend des Hochfahrens. Ist kein Weg
+ *  eingeschaltet, faellt der Stand still zurueck, und die Frist beginnt mit dem Einschalten. */
 function marstek_ausfall_zaehlen($dev, $fehlschlag) {
     $cfg = marstek_config();
     $f = marstek_tmpdir() . '/ausfall_dev' . (int) $dev . '.json';
@@ -2543,27 +2578,55 @@ function marstek_ausfall_zaehlen($dev, $fehlschlag) {
     $ab = max(1, (int) $cfg['melden_ab']);
     $d = marstek_dev($dev);
     $name = $d ? $d['name'] : ('Geraet ' . (int) $dev);
+    $merker = marstek_ausfall_merker($dev);
+    $gemerkt = meld_merker_lesen($merker);
+    $jetzt = time();
+    $lage = isset($s['lage']) && is_array($s['lage']) ? $s['lage'] : array('z' => 0, 's' => 0, 'g' => 0);
+    if ($gemerkt !== '' || !empty($s['gemeldet'])) { $lage = array('z' => 1, 's' => $jetzt, 'g' => 1); }
     if ($fehlschlag) {
-        if ((int) $s['folge'] === 0) { $s['heute'] = (int) $s['heute'] + 1; $s['letzter'] = time(); }
+        if ((int) $s['folge'] === 0) { $s['heute'] = (int) $s['heute'] + 1; $s['letzter'] = $jetzt; }
         $s['folge'] = (int) $s['folge'] + 1;
-        if ($s['folge'] >= $ab && empty($s['gemeldet'])) {
-            $s['gemeldet'] = 1;
-            marstek_melden(3, $name . ' antwortet seit ' . $s['folge'] . ' Abfragen nicht mehr.');
-            if (marstek_ansage_anlass_an('ausfall')) {     // 1.1.30
-                marstek_ansage_legen(array(array('schluessel' => 'ausfall|' . (int) $dev, 'text' => sprintf(marstek_t('ANSAGEPLUGIN.SATZ_AUSFALL'), $name))));
-            }
-        }
     } else {
-        if (!empty($s['gemeldet'])) {
-            marstek_melden(6, $name . ' antwortet wieder.');
-            if (marstek_ansage_anlass_an('ausfall')) {     // 1.1.30: nur, wenn der Ausfall gesprochen hat
-                marstek_ansage_legen(array(array('schluessel' => 'wieder|' . (int) $dev, 'text' => sprintf(marstek_t('ANSAGEPLUGIN.SATZ_WIEDER'), $name), 'nur_nach' => 'ausfall|' . (int) $dev)));
-            }
-        }
         $s['folge'] = 0;
-        $s['gemeldet'] = 0;
     }
+    $reif = $s['folge'] >= $ab && !meld_anlauf(0, GESUND_HOCHFAHREN);
+    $an = marstek_ansage_anlass_an('ausfall');
+    $will = $an || !empty($cfg['melden_ein']);
+    list($s['lage'], $tat) = meld_flanke($lage, $will ? $fehlschlag : null, $reif ? marstek_mess_frist($cfg) : PHP_INT_MAX,
+        $jetzt, max(600, 3 * (int) $cfg['cache_sec']));
+    $s['gemeldet'] = (int) $s['lage']['g'] === 1 ? 1 : 0;
     marstek_write_json($f, $s);
+    if ($s['gemeldet'] && $tat !== 'stoerung' && $gemerkt === '') { meld_merker_schreiben($merker, '1'); }
+    if (!$will && $gemerkt !== '') { meld_merker_schreiben($merker, ''); }
+    $offen = marstek_meld_nachholen('ausfall|' . (int) $dev, !$an || !$fehlschlag || !$s['gemeldet'] ? 0 : ($tat === 'stoerung' ? 2 : 1), $jetzt);
+    if ($tat === 'stoerung') {
+        $devs = marstek_devices();
+        $weg = array_filter(marstek_geraete_lage($devs, marstek_mess_frist($cfg)), function ($g) { return $g['art'] === 'stumm' || $g['art'] === 'verworfen'; });
+        $gesagt = marstek_melden(count($weg) < count($devs) ? 4 : 3, $name . ' antwortet seit ' . $s['folge'] . ' Abfragen nicht mehr.');
+        meld_merker_schreiben($merker, $gesagt ? '1' : '0');
+    } elseif ($tat === 'wieder') {
+        meld_merker_schreiben($merker, '');
+        if ($gemerkt !== '0') { marstek_melden(6, $name . ' antwortet wieder.'); }
+        if ($an) {     // nur, wenn der Ausfall gesprochen hat
+            marstek_ansage_legen(array(array('schluessel' => 'wieder|' . (int) $dev, 'text' => sprintf(marstek_t('ANSAGEPLUGIN.SATZ_WIEDER'), $name), 'nur_nach' => 'ausfall|' . (int) $dev)));
+        }
+    }
+    if ($an && ($tat === 'stoerung' || $offen !== '')) {
+        marstek_ansage_legen(array(array('schluessel' => 'ausfall|' . (int) $dev, 'text' => sprintf(marstek_t('ANSAGEPLUGIN.SATZ_AUSFALL'), $name)) + ($offen !== '' ? array('weg' => $offen) : array())));
+    }
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function marstek_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = marstek_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = marstek_ansage_cfg();
+        $a = (string) strtok($s, '|:');
+        return array('block' => marstek_meld_block($c), 'm' => marstek_meld_block($c)['sperre_min'], 'a' => marstek_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => marstek_ansage_anlass_sprache($a, $c) && ansage_hoerbar(marstek_tts($c), marstek_ansage_regeln($c), marstek_ansage_k()));
+    });
 }
 
 /** Ausfallzahlen eines Geraets: array(folge, heute, letzter). */
@@ -2646,13 +2709,12 @@ function marstek_melden($schwere, $text, $schalter = 'melden_ein') {
      * notify_ext() verwarf die Meldung ("Notification: Missing parameters" auf stderr), und im Cron war es immer das erste Laden. */
     $p = marstek_paths();
     $ordner = $p['plugin'];
-    notify_ext(array(
+    return meld_glocke(array(
         'PACKAGE'  => $ordner,
         'NAME'     => 'Marstek Venus E',
         'MESSAGE'  => (string) $text,
         'SEVERITY' => (int) $schwere,
-    ));
-    return true;
+    ), $p['datadir']);
 }
 
 /**
@@ -2717,7 +2779,7 @@ function marstek_befund() {
     $stumm = array();
     $wackelig = array();
     $verworfen = array();
-    foreach (marstek_geraete_lage($devs) as $g) {
+    foreach (marstek_geraete_lage($devs, marstek_mess_frist(marstek_config())) as $g) {
         $seit = $g['alter'] < 0 ? '' : ' (' . sprintf(marstek_t('BEFUND.SEIT_S'), $g['alter']) . ')';
         if ($g['art'] === 'verworfen') {
             $verworfen[] = $g['name'] . $seit;
@@ -2761,7 +2823,7 @@ function marstek_gesund_lage() {
         $lauf = is_dir($p['datadir']) ? (int) marstek_herzstand()['ts'] : 0;   // marstek_datadir() legte den Ordner an
         $takt = gesund_b_alter('LAUF', $lauf > 0 ? max(0, time() - $lauf) : -1, MARSTEK_TAKT_SCHRANKE);
         $b[] = $takt;
-        $frist = max(MARSTEK_MESS_SCHRANKE, 3 * max(60, (int) $cfg['cache_sec']));
+        $frist = marstek_mess_frist($cfg);
         $an = gesund_laufzeit();
         $jung = ($an >= 0 && $an <= $frist) || gesund_dateialter($p['config']) <= $frist;
         $weg = array('stumm' => array(), 'verworfen' => array());
@@ -3729,8 +3791,9 @@ function marstek_bremse_vergessen($dev)
  *     Schreiber neu ist, sonst hoechstens eine je Fenster,
  *   - in der Antwort (;SCHREIBER=n),
  *   - im Reiter Test (die Schreiber der letzten 24 h mit Zeitpunkt und Anzahl),
- *   - bei einer neuen Runde in der dauerhaften Ereignisliste und, nur mit der
- *     Einstellung wache_lb_melden (ab Werk aus), als LoxBerry-Meldung.
+ *   - bei einer neuen Runde in der dauerhaften Ereignisliste,
+ *   - nur mit wache_lb_melden (ab Werk aus) als LoxBerry-Meldung, wenn in der
+ *     Runde ein Schreiber steht, der noch nicht gemeldet ist (marstek_wache_lb_runde()).
  * Abgewiesen wird dadurch NICHTS (melden ab Werk an, Entscheidung Nr. 25).
  * Der Trockenlauf (&dry=1) sendet nichts und geht an der Wache vorbei.
  *
@@ -3767,6 +3830,26 @@ if (!defined('MARSTEK_WACHE_AUFBEWAHREN_S')) {
 }
 if (!defined('MARSTEK_WACHE_HOECHSTENS')) {
     define('MARSTEK_WACHE_HOECHSTENS', 20);          // Schreiber je Geraet im Merker
+}
+
+/** Die gemeldeten Schreiber der Wache, im Datenordner: sie ueberstehen Neustart und Update. */
+function marstek_wache_runde_datei($dev)
+{
+    return marstek_datadir() . '/wache_runde_dev' . (int) $dev;
+}
+
+/**
+ * Die mit einer LoxBerry-Meldung schon genannten Schreiber; $neu ergaenzt sie. $f: marstek_wache_runde_datei(), $m: der
+ * fortgeschriebene Merker. Vergessen werden sie, wenn die Meldung aus ist (!$an) oder 24 h lang nur ein Schreiber da war.
+ */
+function marstek_wache_lb_runde($f, $an, array $m, $jetzt, array $neu = array())
+{
+    $alt = meld_merker_lesen($f);
+    $x = empty($m['schreiber']) ? array() : reset($m['schreiber']);
+    $allein = isset($x['erst']) && count($m['schreiber']) < 2 && $jetzt - (int) $x['erst'] >= MARSTEK_WACHE_AUFBEWAHREN_S;
+    $l = $an && !$allein ? array_slice(array_unique(array_merge(array_filter(explode('|', $alt)), $neu)), -50) : array();
+    if (implode('|', $l) !== $alt) { meld_merker_schreiben($f, implode('|', $l), 0600); }
+    return $l;
 }
 
 /** Pfad des Merkers der Schreiber-Wache fuer Geraet $dev. */
@@ -4010,9 +4093,11 @@ function marstek_wache_merken(array $devs, $von, $ip, $art, $abgewiesen, array $
     $aus = array('merker' => true, 'anzahl' => 0);
     $fenster_s = 60 * (int) $w['wache_fenster_min'];
     $jetzt = time();
+    $an = (int) $w['wache_lb_melden'] === 1;
     foreach ($devs as $dev) {
         $dev = (int) $dev;
         $f = marstek_wache_datei($dev);
+        $gesagt_datei = marstek_wache_runde_datei($dev);
         $erg = null;
         $fh = marstek_wache_oeffnen($f);
         if ($fh !== false) {
@@ -4036,10 +4121,12 @@ function marstek_wache_merken(array $devs, $von, $ip, $art, $abgewiesen, array $
                     $m = array();
                 }
                 list($m2, $fenster, $melden, $neu) = marstek_wache_fortschreiben($m, $von, $ip, $art, $abgewiesen, $jetzt, $fenster_s);
+                $m2['lb_datei'] = 1;     // ohne dieses Feld ist die Runde im Merker schon gemeldet
                 $inhalt = (string) json_encode($m2);
                 if ($inhalt !== '' && ftruncate($fh, 0) && rewind($fh)
                         && fwrite($fh, $inhalt) === strlen($inhalt) && fflush($fh)) {
-                    $erg = array($fenster, $melden, $neu);
+                    $erg = array($fenster, $melden, $neu, marstek_wache_lb_runde($gesagt_datei, $an, $m2, $jetzt,
+                        empty($m['lb_datei']) && !empty($m['runde']) && meld_merker_lesen($gesagt_datei) === '' ? explode('|', (string) $m['runde']) : array()));
                 }
                 flock($fh, LOCK_UN);
             }
@@ -4056,17 +4143,16 @@ function marstek_wache_merken(array $devs, $von, $ip, $art, $abgewiesen, array $
         if (is_file(marstek_tmpdir() . '/last_' . $lf . '.txt')) {
             marstek_log_if_changed($lf, 'Der Merker der Schreiber-Wache fuer Geraet ' . $dev . ' ist wieder lesbar.', 'ok');
         }
-        list($fenster, $melden, $neu) = $erg;
+        list($fenster, $melden, $neu, $gesagt) = $erg;
         $aus['anzahl'] = max($aus['anzahl'], count($fenster));
         if ($melden) {
             $text = 'Schreiber-Wache, Geraet ' . $dev . ': ' . count($fenster) . ' Schreiber in den letzten '
                   . (int) $w['wache_fenster_min'] . ' min - ' . marstek_wache_text($fenster)
                   . ((int) $w['wache_sperren_ein'] === 1 ? '.' : '. Nichts abgewiesen (Sperren aus).');
             marstek_log($text);
-            if ($neu) {
-                marstek_ereignis($text);
-                marstek_melden(4, $text, 'wache_lb_melden');
-            }
+            if ($neu) { marstek_ereignis($text); }
+            $runde = explode('|', $m2['runde']);
+            if ($an && array_diff($runde, $gesagt) && marstek_melden(4, $text, 'wache_lb_melden')) { marstek_wache_lb_runde($gesagt_datei, true, $m2, $jetzt, $runde); }
         }
     }
     return $aus;
@@ -4123,6 +4209,11 @@ function marstek_wache_lesen($dev)
 
 /* ---------------- Auto-Fallback (Cron, minutlich) ---------------- */
 
+/** Der Zeitpunkt des letzten Sollwerts, zu dem der misslungene Rueckfall schon gemeldet ist. */
+function marstek_fallback_merker($dev) {
+    return marstek_datadir() . '/fallback_gemeldet_dev' . (int) $dev;
+}
+
 /**
  * Kam laenger als fallback_min Minuten kein Passiv-Sollwert mehr (z. B. Loxone
  * ausgefallen), wird das Geraet in den Auto-Modus zurueckgegeben, damit es sich
@@ -4158,11 +4249,10 @@ function marstek_fallback_check() {
                     'Auto-Fallback faellig, aber der Hauptschalter steht auf aus.', 'aus');
                 continue;
             }
-            $gemeldet = marstek_tmpdir() . '/fallback_gemeldet_dev' . (int) $n;
+            $merker = marstek_fallback_merker($n);
             list($ok, ) = marstek_set_mode('auto', $n);
             $minuten = (int) round((time() - $s['ts']) / 60);
             if ($ok) {
-                @unlink($gemeldet);
                 marstek_log('Auto-Fallback (Geraet ' . $n . '): ' . $minuten
                     . ' min kein Sollwert -> Auto-Modus (ok=1)');
                 if (marstek_ansage_anlass_an('sollwert')) {     // 1.1.30, ab Werk aus
@@ -4170,8 +4260,18 @@ function marstek_fallback_check() {
                 }
                 marstek_melden(4, $d['name'] . ': seit ' . $minuten . ' Minuten kein Sollwert aus Loxone - '
                     . 'der Speicher wurde in den Auto-Modus zurueckgegeben.');
-            } elseif (!is_file($gemeldet)) {
-                @touch($gemeldet);
+                continue;
+            }
+            $gemerkt = meld_merker_lesen($merker);
+            $frueher = marstek_tmpdir() . '/fallback_gemeldet_dev' . (int) $n;     // Merker ohne Zeitpunkt, nach einem Update
+            if (is_file($frueher)) {
+                if ($gemerkt === '' && filemtime($frueher) >= $s['ts']) { meld_merker_schreiben($merker, $gemerkt = (string) $s['ts']); }
+                @unlink($frueher);
+            }
+            $stand = $s['ts'] . (empty($cfg['melden_ein']) ? ' aus' : '');
+            if ($gemerkt === $stand) { continue; }
+            meld_merker_schreiben($merker, $stand);
+            if ($gemerkt !== (string) $s['ts']) {     // sonst eben ausgeschaltet
                 marstek_log('Auto-Fallback (Geraet ' . $n . '): ' . $minuten
                     . ' min kein Sollwert, aber der Speicher nimmt den Auto-Modus nicht an '
                     . '(ok=0). Weitere Versuche werden nicht mehr gemeldet.');
@@ -6486,6 +6586,8 @@ function marstek_befehl_ausfuehren($art, array $par, $quelle = 'http')
             if (!$m['merker']) {
                 $zusatz .= ';WACHE=MERKER';
             }
+        } elseif ($w['wache_ein'] !== 1) {
+            foreach ($devs as $dev) { marstek_wache_lb_runde(marstek_wache_runde_datei($dev), false, array(), time()); }
         }
         return array($zusatz, $abweisen ? $satz . ';OK=0;GRUND=FREMDSCHREIBER;DEV=' . $devtext . "\n" : '');
     };
@@ -6938,7 +7040,7 @@ function marstek_geraet_abmelden($n)
     $tmp = marstek_tmpdir();
     foreach (array('status_dev%d.json', 'energy_dev%d.json', 'energy_raw_dev%d.json', 'devinfo_dev%d.json',
                    'udpmode_dev%d', 'passive_dev%d.json', 'passive_dev%d', 'set_offen_dev%d.json',
-                   'set_auftrag_dev%d', 'ausfall_dev%d.json', 'fallback_gemeldet_dev%d', 'hist_ts_dev%d',
+                   'set_auftrag_dev%d', 'ausfall_dev%d.json', 'hist_ts_dev%d',
                    'mqtt_sig_energie_dev%d.txt', 'mqtt_beat_energie_dev%d', 'last_status_dev%d.txt',
                    'last_energy_dev%d.txt', 'last_set_dev%d.txt', 'last_fallback_dev%d.txt',
                    'befehlsbremse_dev%d.json', 'schreiber_dev%d.json') as $muster) {
@@ -6947,6 +7049,7 @@ function marstek_geraet_abmelden($n)
             $aus['tmp']++;
         }
     }
+    foreach (array(marstek_ausfall_merker($n), marstek_wache_runde_datei($n), marstek_fallback_merker($n)) as $f) { meld_merker_schreiben($f, ''); }
     $dir = marstek_datadir();
     foreach (array_merge(glob($dir . '/history_dev' . $n . '_*.csv') ?: array(),
                          glob($dir . '/bilanz_dev' . $n . '.csv') ?: array()) as $f) {

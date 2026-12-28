@@ -13,6 +13,19 @@ den Auto-Modus des Geräts zurück.
 
 Kompatibel mit LoxBerry 3.x und **LoxBerry 4** (reines PHP, läuft mit PHP 7.4 und 8.x).
 
+## Neu in 1.1.46
+
+- **Behoben – Ausfall nach wenigen Minuten Schweigen gemeldet:** Der Venus E lässt immer wieder einzelne Abfragen unbeantwortet. Fielen drei davon hintereinander, meldete das Plugin den Speicher nach zwei bis drei Minuten als ausgefallen und kurz danach als wieder da. Jetzt gilt für die Meldung dieselbe Frist wie im Healthcheck: mindestens fünf Minuten ohne Antwort, und so viele Fehlschläge in Folge wie eingestellt. Schweigt einer von mehreren Speichern, ist die Meldung wie im Healthcheck eine Warnung.
+- **Behoben – Fehlalarm nach dem Start des LoxBerry:** In den ersten zehn Minuten nach dem Hochfahren wird kein Ausfall gemeldet, weil WLAN und Speicher dann oft selbst noch starten. Besteht der Ausfall danach noch, kommt die Meldung.
+- **Behoben – Meldungen nach einem Neustart doppelt:** Ein gemeldeter Ausfall wird nach einem Neustart des LoxBerry nicht noch einmal gemeldet, und „antwortet wieder“ kommt auch dann, wenn der Speicher erst nach dem Neustart zurück ist. Wurde der Ausfall nicht gemeldet, weil die Benachrichtigungen aus waren, kommt auch keine Entwarnung. Dasselbe gilt für die Meldung der Schreiber-Wache.
+- **Behoben – Rückgabe in den Auto-Modus misslingt:** Kommt kein Sollwert mehr aus Loxone und nimmt der Speicher auch den Auto-Modus nicht an, wird das bei jedem solchen Vorfall einmal gemeldet. Bisher blieb die Meldung nach dem ersten Vorfall aus, bis eine Rückgabe gelang oder der LoxBerry neu startete.
+- **Mehrere Schreiber:** Die wählbare LoxBerry-Meldung der Schreiber-Wache kommt nur noch, wenn ein weiterer Schreiber dazukommt. Bisher kam sie bei jeder Unterbrechung derselben Runde erneut. Vergessen werden die Schreiber erst, wenn einen Tag lang nur einer davon Befehle geschickt hat. Schalten Sie die Meldung ein, während schon mehrere Schreiber Befehle schicken, kommt sie jetzt auch; bisher blieb sie aus.
+- Lässt sich der Datenordner nicht beschreiben, etwa weil die Speicherkarte voll ist, kommen Ausfall, Entwarnung und die Meldung der Schreiber-Wache trotzdem nur einmal.
+- **Ansagen und SignalBot:** Hat sich eine Störung schon erledigt, bevor die Meldung hinausgeht, wird sie nicht mehr gesendet. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen. Tritt dieselbe Störung nach einer Entwarnung bald wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Wird eine Meldung eingeschaltet, während die Störung schon besteht, kommt sie nach der üblichen Wartezeit einmal; bisher blieb sie aus. Ist der MQTT-Broker gerade nicht erreichbar, geht die Meldung an SignalBot hinaus, sobald er wieder da ist; bisher ging sie verloren.
+- **Speicher mit neuer Nummer:** Bekommt ein Speicher eine andere Nummer, weil darüber ein Eintrag entfernt oder eingefügt wurde, geht seine Meldung mit: Sie kommt nicht noch einmal, und eine noch wartende geht nicht verloren. Steht unter einer Nummer ein anderer Speicher, gilt die Störung des früheren nicht mehr als seine. Das gilt auch für die Schreiber-Wache.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
+- **LoxBerry-Benachrichtigung geht nicht mehr verloren:** Nimmt der Webserver des LoxBerry sie gerade nicht an, etwa kurz nach einem Stromausfall, versucht es das Plugin später erneut. Sie zählt im LoxBerry jetzt als Meldung dieses Plugins; bisher zählte sie als Meldung des Systems. Danach richtet sich, ob der LoxBerry dazu eine E-Mail schickt.
+
 ## Neu in 1.1.45
 
 - **Healthcheck in allen Plugins gleich:** Der Healthcheck läuft jetzt über ein gemeinsames Modul. Die Meldungen gibt es in Deutsch und Englisch, ein Fehler nennt den Namen des Plugins, und bricht die Selbstprüfung ab, steht das da statt eines Fragezeichens. Fehlende Haken im MQTT-Gateway V2 stehen jetzt als Hinweis dabei. Antwortet einer von mehreren Speichern nicht, ist das jetzt eine Warnung; ein Fehler ist es erst, wenn kein Speicher mehr antwortet oder der Minutentakt steht.
@@ -969,7 +982,7 @@ Rundruf und Gerätesuche aus, und der Reiter Test sagt das ausdrücklich.
 |---|---|
 | **Herzschlag des Minutentakts** (`ZAEHLER`, `takt_zaehler`) | Ein toter Cron war bisher von einem ruhigen Haus nicht zu unterscheiden. Der Zähler läuft 0…999 um; bleibt er stehen, sind alle übrigen Werte eingefroren. `-1`, wenn der Takt nicht läuft. |
 | **`bin/healthcheck`** | Roter Punkt am Plugin-Symbol auf der LoxBerry-Startseite — und, ohne eine Zeile Zusatzarbeit, das Ergebnis zusätzlich **retained** unter `<rechnername>/healthcheck/…` im Broker. |
-| **Benachrichtigungszentrum** | Meldet beim n-ten Fehlschlag in Folge und gibt beim ersten Erfolg Entwarnung. Ab Werk **aus**. |
+| **Benachrichtigungszentrum** | Meldet beim n-ten Fehlschlag in Folge, frühestens nach fünf Minuten ohne Antwort und nicht in den ersten zehn Minuten nach dem Start des LoxBerry, und gibt beim ersten Erfolg Entwarnung. Ab Werk **aus**. |
 | **Soll/Ist-Quittung** (`SOLL`, `SOLLALTER`, `FBREST`) | Beantwortet die wichtigste Betriebsfrage: Nimmt der Speicher den Sollwert an und setzt er ihn um? `FBREST` macht den Auto-Fallback sichtbar, bevor er zuschlägt. |
 | **Mehr aus den Spotpreisen** (`MINP`, `MAXP`, `SPREAD`, `NEXTP`, `HBIS`, `HBISMAX`, `ERRC`) | Alles aus derselben Liste, die ohnehin gebaut und bisher weggeworfen wurde. `HBIS` sagt, in wie vielen Stunden es am billigsten ist. `ERRC` sagt, **warum** es keine Ränge gibt — bis 1.0.16 kam stumm `RANK=99`. |
 | **Aufschlag in ct/kWh** | Netzentgelte, Abgaben und Anbieteraufschlag. Damit ist `CURP` der Preis, den Sie wirklich zahlen. Auf den Rang wirkt sich ein gleichbleibender Summand nicht aus. |
@@ -1109,9 +1122,10 @@ neu eingelesen wurde, und das ist kein Fehler.
   Protokoll (eine Zeile, wenn die Runde der Schreiber neu ist, sonst
   höchstens eine je Fenster), in der Antwort (`;SCHREIBER=n`) und im Reiter
   Test (Schreiber der letzten 24 h mit erstem und letztem Aufruf und Anzahl).
-  Eine neue Runde geht zusätzlich in die Ereignisliste und – nur mit
-  „Neue Schreiber zusätzlich an das Benachrichtigungszentrum melden“, ab Werk
-  aus – als LoxBerry-Meldung. **Abgewiesen wird dadurch nichts.**
+  Eine neue Runde geht zusätzlich in die Ereignisliste. Eine LoxBerry-Meldung
+  kommt nur mit „Neue Schreiber zusätzlich an das Benachrichtigungszentrum
+  melden“ (ab Werk aus) und nur, wenn ein Schreiber dabei ist, der noch nicht
+  genannt wurde. **Abgewiesen wird dadurch nichts.**
 - **Sperren (ab Werk aus):** Mit „Fremde Schreiber abweisen“ bekommt ein
   Sollwert eines Schreibers, der nicht in „Erlaubte Schreiber“ steht
   (Kennung, Adresse oder `kennung@adresse`, durch Komma getrennt), HTTP 409

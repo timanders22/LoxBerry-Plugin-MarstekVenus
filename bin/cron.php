@@ -210,6 +210,7 @@ marstek_cfg_vervollstaendigen();
 // Gruppe 1 (1.1.25): die Abo-Datei fuer Gateway Fassung 1 nachfuehren (Regeln/07: ein Plugin mit einstellbarem
 // Praefix fuehrt seine mqtt_subscriptions.cfg selbst nach; geschrieben wird nur, wenn sie abweicht).
 marstek_mqtt_abo_datei_pflegen();
+meld_glocke(null, marstek_paths()['datadir'], marstek_paths()['lbhome'] . '/libs/phplib/loxberry_log.php');     // was der Webserver nicht annahm
 
 // Gruppe 1 (1.1.25): der Waechter der Befehlsbruecke (Nachtrag 19.10.2026: Linien mit PHP-Minutentakt rufen
 // bb_waechter()). Frueh im Durchgang, damit eine ausgefallene Bruecke nicht erst nach einem langen Geraeteabruf
